@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": { "types": ["vite/client", "node"], "esModuleInterop": true },
+  "include": ["apps/desktop/src", "apps/desktop/electron", "packages/*/src"]
+}

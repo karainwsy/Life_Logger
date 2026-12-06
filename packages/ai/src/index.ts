@@ -17,7 +17,7 @@ export type TranscribeWavFileInput = {
   language?: string;
 };
 
-const MODEL_FILE_NAME = 'ggml-base.bin';
+export const MODEL_FILE_NAME = 'ggml-base.bin';
 
 const flattenTranscription = (value: string[] | string[][]) => {
   const segments = Array.isArray(value[0])

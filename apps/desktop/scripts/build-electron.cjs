@@ -1,7 +1,12 @@
 const esbuild = require('esbuild');
 const path = require('node:path');
 const options = {
-  entryPoints: ['main', 'preload', 'background-worker'].map(name => path.resolve(__dirname, '../electron', `${name}.ts`)),
+  entryPoints: [
+    ...['main.ts', 'preload.ts', 'background-worker.ts', 'screen-ocr.ps1', 'foreground-events.ps1'].map(name => path.resolve(__dirname, '../electron', name)),
+    ...['icon', 'tray'].map(name => ({ in: path.resolve(__dirname, '../build', name + '.png'), out: name }))
+  ],
+  outbase: path.resolve(__dirname, '../electron'),
+  loader: { '.ps1': 'copy', '.png': 'copy' },
   outdir: path.resolve(__dirname, '../dist-electron'),
   outExtension: { '.js': '.cjs' },
   bundle: true, platform: 'node', format: 'cjs', target: 'node22',

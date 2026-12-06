@@ -1,0 +1,1 @@
+export const LICENSE_PUBLIC_KEY = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA6nOqKg7V9Osyj/K+V9IgOSLfzZwl2jLcq5zXKBc5E+0=\n-----END PUBLIC KEY-----\n";

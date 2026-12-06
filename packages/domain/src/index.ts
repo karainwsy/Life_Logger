@@ -1,4 +1,5 @@
 export type LogSourceType = 'manual' | 'voice' | 'ai_summary' | 'activity_summary';
+export const sourceLabels: Record<LogSourceType, string> = { manual: '随手记', voice: '语音记录', ai_summary: '浏览回顾', activity_summary: '活动摘要' };
 
 export const LOG_SOURCE_TYPES: readonly LogSourceType[] = ['manual', 'voice', 'ai_summary', 'activity_summary'];
 export const isLogSourceType = (value: unknown): value is LogSourceType =>
@@ -12,6 +13,7 @@ export type SearchLogsInput = {
   limit?: number;
 };
 export type SearchLogsResult = { logs: LogEntry[]; total: number };
+export type CalendarMonth = { year: number; month: number }; // January = 1
 
 export type LogEntry = {
   id: number;
@@ -115,6 +117,8 @@ export type ImportBackupResult = {
 };
 
 export type ForegroundWindowInfo = {
+  windowId?: string;
+  processId?: number;
   processName: string;
   windowTitle: string;
 };
@@ -163,6 +167,15 @@ export type ActivitySettings = {
   excludedProcesses?: string[];
   retentionDays?: number;
   autoBrowserClues?: boolean;
+  screenOcr?: boolean;
+  globalShortcut?: string;
+  globalShortcutError?: string;
+  autoBackupEnabled?: boolean;
+  autoBackupDir?: string;
+  autoBackupIntervalDays?: number;
+  autoBackupKeepCount?: number;
+  lastAutoBackupAt?: string;
+  autoBackupError?: string;
 };
 
 export type ClueAutomationStatus = {
@@ -172,6 +185,7 @@ export type ClueAutomationStatus = {
   warnings: string[];
   error: string | null;
   reviewError: string | null;
+  screenStatus?: string;
 };
 
 export type ActivityRange = {
@@ -180,6 +194,7 @@ export type ActivityRange = {
 };
 
 export type ActivityClue = {
+  screenSamples?: { at: string; text: string }[];
   id: number;
   kind: 'window' | 'browser';
   title: string;
@@ -194,15 +209,20 @@ export type ActivityClue = {
   note: string;
   dismissed: boolean;
   savedLogId: number | null;
+  project?: string;
 };
-export type SearchCluesInput = { date: string; query?: string; kind?: ActivityClue['kind']; dismissed?: boolean; offset?: number };
+export type SearchCluesInput = { date: string; query?: string; kind?: ActivityClue['kind']; dismissed?: boolean; offset?: number; project?: string };
 export type SearchCluesResult = { clues: ActivityClue[]; total: number };
+export type ProjectRule = { id: number; project: string; field: 'title' | 'app' | 'domain'; value: string; automatic: boolean };
+export type SaveProjectRuleInput = Omit<ProjectRule, 'id'>;
+export type AssignClueProjectInput = { ids: number[]; project: string };
 export type UpdateClueInput = { id: number; label?: string; note?: string; dismissed?: boolean };
 export type BrowserVisit = { key: string; title: string; url: string; browser: string; profile: string; visitedAt: string };
 export type BrowserVisitsResult = { visits: BrowserVisit[]; sources: BrowserHistorySource[]; warnings: string[]; truncated: boolean };
 export type ImportBrowserCluesResult = { added: number; scanned: number; warnings: string[]; truncated: boolean };
 
 export type DailyReviewGroup = {
+  screenTexts?: string[];
   key: string;
   kind: ActivityClue['kind'];
   title: string;
@@ -214,6 +234,7 @@ export type DailyReviewGroup = {
   count: number;
   activeSeconds: number;
   notes: string[];
+  project?: string;
 };
 export type DailyReview = {
   date: string;
@@ -232,19 +253,45 @@ export type GenerateActivitySummaryInput = {
   maxTitles?: number;
 };
 
+export type AiSettings = { baseUrl: string; model: string; nightly: boolean; hasKey: boolean; includeScreenText?: boolean };
+export type VoiceModelStatus = { ready: boolean; modelPath: string; modelsDir: string; sizeBytes: number };
+export type UpdateCheckResult = {
+  currentVersion: string; latestVersion: string | null; hasUpdate: boolean; releaseUrl: string | null; message?: string;
+};
+export type SaveAiSettingsInput = Omit<AiSettings, 'hasKey'> & { apiKey?: string };
 export type LifeLoggerApi = {
+  getLicenseStatus(): Promise<{ pro: boolean; dataDir: string }>;
+  activateLicense(key: string): Promise<boolean>;
+  openExternal(url: string): Promise<void>;
+  openDataDir(): Promise<void>;
+  exportDiagnostics(): Promise<{ filePath: string } | null>;
+  checkUpdate(): Promise<UpdateCheckResult>;
+  getAiSettings(): Promise<AiSettings>;
+  saveAiSettings(input: SaveAiSettingsInput): Promise<AiSettings>;
+  removeAiKey(): Promise<AiSettings>;
+  testAiConnection(): Promise<void>;
+  previewAiReview(input: { date: string; selectedKeys: string[] }): Promise<string>;
   platform: string;
   appVersion: string;
+  setTheme(theme: 'light' | 'dark'): Promise<void>;
+  onFocusComposer(listener: () => void): () => void;
   createLog(input: CreateLogInput): Promise<LogEntry>;
   getLogsByDateRange(range: LogDateRange): Promise<LogEntry[]>;
   searchLogs(input: SearchLogsInput): Promise<SearchLogsResult>;
+  getActiveDates(input: CalendarMonth): Promise<Record<string, number>>;
   updateLog(input: UpdateLogInput): Promise<LogEntry | null>;
   deleteLog(input: DeleteLogInput): Promise<boolean>;
   transcribeAudio(input: TranscribeAudioInput): Promise<TranscribeAudioResult>;
   cancelTranscription(): Promise<void>;
+  getVoiceModelStatus(): Promise<VoiceModelStatus>;
+  importVoiceModel(): Promise<VoiceModelStatus | null>;
+  openModelsDir(): Promise<void>;
   generateBrowserHistorySummary(input: GenerateBrowserHistorySummaryInput): Promise<BrowserHistorySummary>;
   exportBackup(): Promise<ExportBackupResult | null>;
+  exportMarkdown(): Promise<ExportBackupResult | null>;
   importBackup(): Promise<ImportBackupResult | null>;
+  chooseAutoBackupDir(): Promise<string | null>;
+  onAutoBackupStatus(listener: (status: Pick<ActivitySettings, 'autoBackupDir' | 'lastAutoBackupAt' | 'autoBackupError'>) => void): () => void;
   getActivitySettings(): Promise<ActivitySettings>;
   getClueAutomationStatus(): Promise<ClueAutomationStatus>;
   updateActivitySettings(input: ActivitySettings): Promise<ActivitySettings>;
@@ -252,6 +299,11 @@ export type LifeLoggerApi = {
   generateActivitySummary(input?: GenerateActivitySummaryInput): Promise<ActivitySummary>;
   onLogsChanged(listener: () => void): () => void;
   searchClues(input: SearchCluesInput): Promise<SearchCluesResult>;
+  listClueProjects(): Promise<string[]>;
+  listProjectRules(): Promise<ProjectRule[]>;
+  saveProjectRule(input: SaveProjectRuleInput): Promise<ProjectRule>;
+  deleteProjectRule(input: { id: number }): Promise<boolean>;
+  assignClueProject(input: AssignClueProjectInput): Promise<number>;
   updateClue(input: UpdateClueInput): Promise<ActivityClue>;
   saveClueAsLog(input: { id: number }): Promise<LogEntry>;
   importBrowserClues(input: { date: string }): Promise<ImportBrowserCluesResult>;

@@ -267,6 +267,8 @@ $title = $builder.ToString() -replace "\\r", " " -replace "\\n", " "
 $result = [PSCustomObject]@{
   windowTitle = $title
   processName = $process.ProcessName
+  processId = $processId
+  windowId = $handle.ToInt64().ToString()
 }
 $result | ConvertTo-Json -Compress
 `;
@@ -275,6 +277,8 @@ const parseWindowsOutput = (stdout: string): ForegroundWindowInfo | null => {
   const parsed = JSON.parse(stdout.trim()) as {
     windowTitle?: unknown;
     processName?: unknown;
+    processId?: number;
+    windowId?: string;
   };
 
   const windowTitle =
@@ -292,7 +296,8 @@ const parseWindowsOutput = (stdout: string): ForegroundWindowInfo | null => {
 
   return {
     windowTitle,
-    processName: parsed.processName.trim()
+    processName: parsed.processName.trim(),
+    processId: parsed.processId, windowId: parsed.windowId
   };
 };
 
@@ -304,7 +309,7 @@ export const captureForegroundWindow = async (): Promise<ForegroundWindowInfo | 
   try {
     const { stdout } = await execFileAsync(
       'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_POWERSHELL_SCRIPT],
+      ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(WINDOWS_POWERSHELL_SCRIPT, 'utf16le').toString('base64')],
       {
         windowsHide: true,
         encoding: 'utf8',

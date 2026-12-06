@@ -1,6 +1,7 @@
 {
   "name": "life-logger",
-  "version": "0.1.0",
+  "version": "0.2.0",
+  "license": "MIT",
   "private": true,
   "workspaces": [
     "apps/*",
@@ -9,6 +10,7 @@
   "scripts": {
     "dev": "npm run dev -w @life-logger/desktop",
     "build": "npm run build -w @life-logger/desktop",
+    "dist:win": "npm run dist:win -w @life-logger/desktop",
     "typecheck": "npm run typecheck -w @life-logger/desktop",
     "test": "npm run test -w @life-logger/desktop",
     "start": "npm run start -w @life-logger/desktop",

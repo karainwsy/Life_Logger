@@ -1,6 +1,7 @@
 node_modules/
 apps/desktop/dist/
 apps/desktop/dist-electron/
+apps/desktop/release/
 .test-artifacts/
 *.log
 *.db
@@ -16,6 +17,8 @@ apps/desktop/dist-electron/
 !.env.example
 *.local.*
 *.pem
+/secrets/
+/license-exports/
 *.key
 *.wav
 *.pcm
@@ -30,3 +33,6 @@ app-preview.png
 apps/desktop/electron-debug.js
 apps/desktop/electron-subpath-debug.js
 apps/desktop/scripts/capture-preview.cjs
+
+# Large local marketing videos
+marketing/*.mp4

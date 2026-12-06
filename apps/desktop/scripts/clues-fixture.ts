@@ -5,6 +5,7 @@ import Database from 'better-sqlite3';
 import { createLogRepository } from '@life-logger/storage';
 import { captureBrowserVisits } from '@life-logger/capture';
 import { localDateKey, dateKeyRange } from '@life-logger/shared';
+import { testProjectStorage } from './project-storage-fixture';
 
 export const readSmokeBrowserVisits = (input: { start: string; end: string; excludedProcesses: string[] }, folder: string) =>
   captureBrowserVisits(input, { homeDir: path.join(folder, 'synthetic-home'), platform: 'win32' });
@@ -21,6 +22,7 @@ export async function testAndSeedClues(dbPath: string, folder: string) {
   const date = localDateKey(new Date());
   const at = (hour: number, minute = 0) => { const value = new Date(dateKeyRange(date).start); value.setHours(hour, minute, 0, 0); return value.toISOString(); };
   const range = dateKeyRange(date);
+  testProjectStorage(folder, date);
   // All browser reads are directed to this synthetic home, never the user's profile.
   const homeDir = path.join(folder, 'synthetic-home');
   const profileDir = path.join(homeDir, 'AppData/Local/Google/Chrome/User Data/Default');
@@ -51,6 +53,10 @@ export async function testAndSeedClues(dbPath: string, folder: string) {
   assert.equal(repo.importBrowserVisits(result.visits), 0);
   const session = repo.openActivitySession({ processName: 'Code', windowTitle: 'Life_Logger — CluesPanel.tsx — Visual Studio Code', startedAt: at(10, 20) });
   repo.closeActivitySession({ id: session.id, endedAt: at(10, 40), durationSeconds: 1200 });
+  for (const [i, text] of ['第一屏', '第二屏', '第二屏', '第三屏', '第四屏'].entries()) {
+    repo.addScreenSample(session.id, at(10, 20 + i), text);
+  }
+  assert.deepEqual(repo.getDailyReview({ date }).groups.find(g => g.kind === 'window')?.screenTexts, ['第一屏', '第三屏', '第四屏']);
   let clue = repo.searchClues({ date, kind: 'window' }).clues[0];
   repo.updateClue({ id: clue.id, label: '实现活动线索界面', note: '备注含 100%_ 也能准确搜索。' });
   repo.closeActivitySession({ id: session.id, endedAt: at(10, 50), durationSeconds: 1800 });
@@ -115,6 +121,7 @@ export async function testAndSeedClues(dbPath: string, folder: string) {
   live.importBrowserVisits(result.visits);
   const addWindow = (processName: string, windowTitle: string, start: string, end: string) => {
     const session = live.openActivitySession({ processName, windowTitle, startedAt: start });
+    if (processName === 'Code') live.addScreenSample(session.id, start, '合成屏幕摘录：检查迁移测试');
     live.closeActivitySession({ id: session.id, endedAt: end, durationSeconds: Math.round((Date.parse(end) - Date.parse(start)) / 1000) });
   };
   addWindow('Code', 'CluesPanel.tsx — Life_Logger — Visual Studio Code', at(10, 20), at(10, 50));

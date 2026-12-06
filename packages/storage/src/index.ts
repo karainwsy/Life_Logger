@@ -2,11 +2,13 @@ import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createClueRepository, type ClueRepository } from './clues';
+import { countActiveDates } from './active-dates';
 import { isLogSourceType } from '@life-logger/domain';
 import { dateKeyRange } from '@life-logger/shared';
 import type {
   ActivityRange,
   ActivitySession,
+  CalendarMonth,
   CreateLogInput,
   DeleteLogInput,
   LogDateRange,
@@ -22,7 +24,9 @@ export type LogRepository = ClueRepository & {
   pruneActivitySessions(before: string): void;
   createLog(input: CreateLogInput): LogEntry;
   getLogsByDateRange(range: LogDateRange): LogEntry[];
+  getActiveDates(input: CalendarMonth): Record<string, number>;
   getAllLogs(): LogEntry[];
+  getDiagnosticCounts(): { logs: number; clues: number };
   openActivitySession(input: {
     processName: string;
     windowTitle: string;
@@ -126,6 +130,10 @@ export const createLogRepository = (dbFilePath: string, onChanged: () => void = 
     ORDER BY created_at ASC, id ASC
   `);
 
+  const timestampsByRange = db.prepare<[string, string], { created_at: string }>(
+    'SELECT created_at FROM logs WHERE created_at >= ? AND created_at < ?'
+  );
+
   const updateStatement = db.prepare<[string, number]>(`
     UPDATE logs
     SET content = ?
@@ -177,7 +185,7 @@ export const createLogRepository = (dbFilePath: string, onChanged: () => void = 
     pruneActivitySessions(before) {
       db.transaction(() => {
         db.prepare('DELETE FROM activity_sessions WHERE ended_at < ?').run(before);
-        db.prepare("DELETE FROM activity_clues WHERE ended_at < ? AND label = '' AND note = ''").run(before);
+        db.prepare("DELETE FROM activity_clues WHERE ended_at < ? AND label = '' AND note = '' AND project = ''").run(before);
       })();
     },
     searchLogs(input = {}) {
@@ -231,8 +239,18 @@ export const createLogRepository = (dbFilePath: string, onChanged: () => void = 
         .map(mapRowToLogEntry);
     },
 
+    getActiveDates(input) {
+      return countActiveDates(input, (start, end) => timestampsByRange.iterate(start, end));
+    },
+
     getAllLogs() {
       return getAllStatement.all().map(mapRowToLogEntry);
+    },
+
+    getDiagnosticCounts() {
+      return db.prepare<[], { logs: number; clues: number }>(
+        'SELECT (SELECT count(*) FROM logs) AS logs, (SELECT count(*) FROM activity_clues) AS clues'
+      ).get()!;
     },
 
     openActivitySession(input) {

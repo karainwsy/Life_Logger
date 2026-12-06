@@ -1,0 +1,37 @@
+appId: io.github.karainwsy.lifelogger
+productName: Life Logger
+copyright: Copyright © 2026 Life Logger
+directories:
+  output: release
+files:
+  - dist/**/*
+  - dist-electron/*.cjs
+  - dist-electron/*.ps1
+  - dist-electron/*.png
+  - "!**/*.map"
+  - "!node_modules/@life-logger/**/*"
+  - "!node_modules/@kutalia/whisper-node-addon/dist/{linux-x64,mac-arm64,mac-x64}/**/*"
+  - package.json
+extraFiles:
+  - from: ../../LICENSE
+    to: LICENSE.Life-Logger.txt
+asarUnpack:
+  - node_modules/better-sqlite3/**/*.node
+  - node_modules/@kutalia/whisper-node-addon/dist/win32-x64/**/*
+npmRebuild: true
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+nsis:
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Life Logger
+  artifactName: Life-Logger-Setup-${version}-${arch}.${ext}
+portable:
+  artifactName: Life-Logger-Portable-${version}-${arch}.${ext}

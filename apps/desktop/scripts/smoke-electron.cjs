@@ -8,6 +8,8 @@ ipcMain.handle = (channel, listener) => { if (['logs:create', 'logs:update', 're
 const root = path.resolve(__dirname, '../../..');
 const artifactRoot = path.join(root, '.test-artifacts'); fs.mkdirSync(artifactRoot, { recursive: true });
 const dataDir = fs.mkdtempSync(path.join(artifactRoot, 'desktop-'));
+const testCode = process.env.LL_SMOKE_CODE;
+fs.writeFileSync(path.join(dataDir, 'activity-settings.json'), JSON.stringify({ settings: { enabled: true, screenOcr: true, autoBrowserClues: true, nightlySummaryTime: '22:00' } }));
 // Redirect every browser-clue worker to a real SQLite fixture, including automatic background reads.
 const workerThreads = require('node:worker_threads'); const NativeWorker = workerThreads.Worker;
 const browserWorkerPath = path.join(artifactRoot, 'browser-smoke-worker.cjs');
@@ -43,8 +45,8 @@ app.on('browser-window-created', (_event, window) => {
     const clickText = text => evaluate(label => { const button = [...document.querySelectorAll('button')].find(item => item.textContent.trim() === label); if (!button) throw new Error(`Button missing: ${label}`); button.click(); }, text);
     const fill = (selector, value) => evaluate((selector, value) => {
       const element = document.querySelector(selector); if (!element) throw new Error(`Input missing: ${selector}`);
-      const prototype = element.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-      Object.getOwnPropertyDescriptor(prototype, 'value').set.call(element, value); element.dispatchEvent(new Event('input', { bubbles: true }));
+      const prototype = element.tagName === 'SELECT' ? HTMLSelectElement.prototype : element.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(prototype, 'value').set.call(element, value); element.dispatchEvent(new Event(element.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
     }, selector, value);
     const shot = async (name, top = false) => {
       await evaluate(() => document.querySelector('[aria-label="关闭提示"]')?.click());
@@ -180,6 +182,24 @@ app.on('browser-window-created', (_event, window) => {
       assert.equal(await evaluate(() => window.testStreams.every(stream => stream.getTracks().every(track => track.readyState === 'ended'))), true);
       await fill('textarea[aria-label="日志内容"]', '');
       await clickText('设置与备份'); await waitFor(() => document.querySelector('[role="switch"]'));
+      const free = await evaluate(() => window.lifeLogger.getActivitySettings());
+      assert.equal(free.enabled, false); assert.equal(free.screenOcr, false); assert.equal(free.autoBrowserClues, false);
+      assert.equal(free.nightlySummaryTime, '');
+      assert.equal((await evaluate(() => window.lifeLogger.getLicenseStatus())).pro, false);
+      assert.equal(await evaluate(async () => {
+        const a = window.lifeLogger, settings = await a.getActivitySettings();
+        const attempts = await Promise.allSettled([
+          a.updateActivitySettings({ ...settings, autoBrowserClues: true }), a.generateBrowserHistorySummary({}),
+          a.importBrowserClues({ date: '2026-01-01' }), a.saveAiSettings({ baseUrl: 'https://example.invalid', model: 'x', nightly: true })
+        ]);
+        return attempts.every(r => r.status === 'rejected' && String(r.reason).includes('Pro'));
+      }), true);
+      await evaluate(() => [...document.querySelectorAll('.toggle-row')].find(r => r.textContent.includes('自动补充网页线索')).querySelector('input').click());
+      await waitFor(() => document.querySelector('dialog[open]'));
+      await fill('dialog input', 'LLPRO-invalid'); await clickText('激活 Pro');
+      await waitFor(() => document.querySelector('dialog [role=alert]')?.textContent.includes('无效'));
+      await fill('dialog input', testCode); await clickText('激活 Pro');
+      await waitFor(() => !document.querySelector('dialog[open]') && document.body.textContent.includes('Pro · 已激活'));
       await evaluate(() => { const labels = [...document.querySelectorAll('.toggle-row')]; labels.find(label => label.textContent.includes('记录窗口标题')).querySelector('input').click(); });
       await evaluate(() => document.querySelectorAll('.settings-section')[1].scrollIntoView({ block: 'center' }));
       await new Promise(resolve => setTimeout(resolve, 100));
@@ -386,15 +406,103 @@ app.on('browser-window-created', (_event, window) => {
       assert.equal(automaticClue.url, 'https://example.com/automation');
       await clickText('活动线索'); await waitFor(() => document.body.textContent.includes('自动补充已开启') && document.body.textContent.includes('最近同步'));
       await shot('clues-automation.png', true);
+      // Exercise the production provider path with a loopback service and synthetic evidence.
+      const prompts = [];
+      const provider = require('node:http').createServer(async (req, res) => {
+        if (req.url !== '/v1/chat/completions' || req.headers.authorization !== 'Bearer desktop-fixture') { res.writeHead(401).end(); return; }
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        const body = JSON.parse(Buffer.concat(chunks));
+        prompts.push(body.messages.at(-1).content);
+        res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ choices: [{ message: { content: '模拟模型整理的工作日志' } }] }));
+      });
+      await new Promise(resolve => provider.listen(0, '127.0.0.1', resolve)); provider.unref();
+      await clickText('设置与备份');
+      const section = '[aria-label="AI 日志设置"]';
+      await waitFor(() => document.querySelector('[aria-label="AI 日志设置"] input[type=password]'));
+      await fill(section + ' input[type=url]', 'http://127.0.0.1:' + provider.address().port + '/v1');
+      await fill(section + ' input[maxlength="200"]', 'fixture-model');
+      await fill(section + ' input[type=password]', 'desktop-fixture');
+      await evaluate(sel => document.querySelector(sel + ' input[role=switch]').click(), section);
+      await clickText('保存 AI 设置'); await waitFor(() => document.body.textContent.includes('AI 设置已保存'));
+      assert.equal(fs.readFileSync(path.join(dataDir, 'ai-settings.json'), 'utf8').includes('desktop-fixture'), false);
+      await clickText('测试连接'); await waitFor(() => document.body.textContent.includes('连接成功'));
+      assert.equal(prompts.length, 1); assert.ok(prompts[0].includes('连接测试'));
+      if (process.platform === 'win32') {
+        // Check the setup shortcut without activating actual foreground capture on this machine.
+        await evaluate(() => [...document.querySelectorAll('.toggle-row')].find(row => row.querySelector('strong')?.textContent === '后台屏幕日志').querySelector('input').click());
+        assert.equal(await evaluate(() => [...document.querySelectorAll('.toggle-row')].find(row => row.querySelector('strong')?.textContent === '后台活动采集').querySelector('input').checked), true);
+        assert.equal(await evaluate(() => document.querySelector('input[type=time]').value), '22:00');
+      }
+      await clickText('活动线索'); await clickText('一天回顾');
+      await waitFor(() => [...document.querySelectorAll('button')].some(b => b.textContent.includes('用 AI 试写所选片段') && !b.disabled));
+      await clickText('用 AI 试写所选片段'); await waitFor(() => document.querySelector('.review-replacement')?.textContent.includes('模拟模型'));
+      assert.equal(await evaluate(() => document.querySelector('[aria-label="一天回顾草稿"]').value), editedReview);
+      await clickText('保留当前草稿');
+      assert.ok(!prompts[1].includes('合成屏幕摘录'));
+      await clickText('设置与备份');
+      await waitFor(() => Boolean(document.querySelector('[aria-label="AI 日志设置"] input[type=password]')));
+      await evaluate(() => [...document.querySelectorAll('.toggle-row')].find(row => row.querySelector('strong')?.textContent === '允许 AI 使用屏幕文字').querySelector('input').click());
+      await clickText('保存 AI 设置'); await waitFor(() => document.body.textContent.includes('AI 设置已保存'));
       await evaluate(settings => window.lifeLogger.updateActivitySettings({ ...settings, nightlySummaryTime: '00:00' }), autoSettings);
       await waitFor(async () => (await window.lifeLogger.searchLogs({})).total === 8);
-      const nightly = (await evaluate(() => window.lifeLogger.searchLogs({ query: '自动补充测试' }))).logs[0];
-      assert.ok(nightly); assert.ok(nightly.content.includes('同一条时间线')); assert.ok(nightly.content.includes('SQLite'));
+      const nightly = (await evaluate(() => window.lifeLogger.searchLogs({ query: '模拟模型整理的工作日志' }))).logs[0];
+      assert.ok(nightly.content.includes('AI 日志')); assert.ok(prompts[2].includes('SQLite')); assert.ok(prompts[2].includes('自动补充测试'));
+      assert.ok(!prompts[2].includes('同一条时间线')); assert.ok(!prompts[2].includes('https://example.com/automation'));
+      assert.ok(prompts[2].includes('合成屏幕摘录'));
       await evaluate(settings => window.lifeLogger.updateActivitySettings({ ...settings, nightlySummaryTime: '00:00' }), autoSettings);
       await waitFor(async () => !(await window.lifeLogger.getClueAutomationStatus()).syncing);
       assert.equal((await evaluate(() => window.lifeLogger.searchLogs({}))).total, 8, 'nightly review saves only once per local day');
+      assert.equal(prompts.length, 3, 'connection test, manual preview and a single scheduled request');
+      await evaluate(() => window.lifeLogger.removeAiKey());
+      provider.close();
       await evaluate(settings => window.lifeLogger.updateActivitySettings({ ...settings, autoBrowserClues: false, nightlySummaryTime: '22:00' }), autoSettings);
       await evaluate(id => window.lifeLogger.deleteLog({ id }), nightly.id);
+      await clickText('我的日志'); await waitFor(() => document.querySelectorAll('.log-entry').length === 7);
+
+      // Project rules and assignments use the existing synthetic clues only.
+      await clickText('活动线索'); await waitFor(() => document.querySelectorAll('.clue-card').length === 6);
+      await evaluate(() => document.querySelector('.project-rules summary').click());
+      await fill('[aria-label="规则项目名称"]', 'Life Logger');
+      await fill('[aria-label="项目规则匹配内容"]', 'SQLite');
+      assert.equal(await evaluate(() => document.querySelector('.project-rule-auto input').checked), false, 'rules default to suggestions');
+      await clickText('保存归类规则'); await waitFor(() => document.querySelectorAll('.project-suggestion').length === 2);
+      assert.equal((await evaluate(date => window.lifeLogger.searchClues({ date, project: 'Life Logger' }), clues.date)).total, 0, 'rules do not reassign historical clues');
+      await fill('[aria-label="项目规则匹配内容"]', 'SQLite');
+      await evaluate(() => document.querySelector('.project-rule-auto input').click());
+      await clickText('保存归类规则'); await waitFor(async () => (await window.lifeLogger.listProjectRules())[0]?.automatic === true);
+      assert.equal((await evaluate(date => window.lifeLogger.searchClues({ date, project: 'Life Logger' }), clues.date)).total, 0, 'enabling automation still leaves historical clues unchanged');
+      await clickText('接受归类'); await waitFor(() => document.querySelectorAll('.clue-card .project-badge').length === 1);
+      await fill('[aria-label="筛选线索项目"]', 'project:Life Logger'); await waitFor(() => document.querySelectorAll('.clue-card').length === 1);
+      await clickText('本页全选'); await clickText('清除归类'); await waitFor(() => !document.querySelector('.clue-card'));
+      await fill('[aria-label="筛选线索项目"]', 'project:'); await waitFor(() => document.querySelectorAll('.clue-card').length === 6);
+      await evaluate(() => [...document.querySelector('.clue-card').querySelectorAll('button')].find(button => /补充备注|编辑备注/.test(button.textContent)).click());
+      await fill('.clue-editor [aria-label="线索备注"]', '项目归类时保留的未保存备注');
+      await evaluate(() => { const boxes = document.querySelectorAll('.project-clue-checkbox'); boxes[0].click(); boxes[1].click(); });
+      await fill('[aria-label="批量归类项目名称"]', 'Life Logger'); await clickText('批量归类');
+      await waitFor(() => document.querySelectorAll('.clue-card').length === 4);
+      await fill('[aria-label="筛选线索项目"]', 'project:Life Logger'); await waitFor(() => document.querySelectorAll('.clue-card').length === 2);
+      assert.equal(await evaluate(() => document.querySelector('.clue-editor [aria-label="线索备注"]').value), '项目归类时保留的未保存备注', 'batch assignment preserves note drafts after filtering');
+      await clickText('本页全选');
+      await evaluate(() => document.querySelector('[aria-label="线索前一天"]').click());
+      await waitFor(() => !document.querySelector('.clue-card'));
+      assert.equal(await evaluate(() => Boolean(document.querySelector('.project-batch'))), false, 'changing date resets batch selection');
+      await evaluate(() => document.querySelector('[aria-label="线索后一天"]').click()); await waitFor(() => document.querySelectorAll('.clue-card').length === 2);
+      await shot('project-clues.png', true);
+      window.setSize(900, 820); await shot('project-clues-narrow.png', true);
+      assert.equal(await evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, 'project clues horizontal overflow');
+      window.setSize(1440, 940);
+      await clickText('一天回顾'); await waitFor(content => document.querySelector('[aria-label="一天回顾草稿"]')?.value === content, editedReview);
+      await fill('[aria-label="回顾项目筛选"]', JSON.stringify('Life Logger')); await waitFor(() => document.querySelectorAll('.review-group').length === 2);
+      await clickText('仅选择筛选结果'); await clickText('重新整理草稿');
+      await waitFor(() => document.querySelector('.review-replacement')?.textContent.includes('## 项目：Life Logger'));
+      assert.equal(await evaluate(() => document.querySelector('[aria-label="一天回顾草稿"]').value), editedReview, 'project regeneration waits for approval before replacing manual text');
+      await clickText('使用新草稿');
+      assert.equal(await evaluate(() => document.querySelector('[aria-label="一天回顾草稿"]').value.includes('## 未归类')), false, 'project-only review excludes unselected projects');
+      await evaluate(() => document.querySelector('[aria-label="删除规则：Life Logger SQLite"]').click());
+      await waitFor(async () => (await window.lifeLogger.listProjectRules()).length === 0);
+      assert.equal((await evaluate(date => window.lifeLogger.searchClues({ date, project: 'Life Logger' }), clues.date)).total, 2, 'deleting rules preserves assignments');
+      await shot('project-review.png', true);
       await clickText('我的日志'); await waitFor(() => document.querySelectorAll('.log-entry').length === 7);
 
       // Screenshots use an explicit presentation fixture in the test database only.
@@ -417,6 +525,11 @@ app.on('browser-window-created', (_event, window) => {
       assert.equal(await evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, 'compact journal horizontal overflow');
       assert.equal(await evaluate(() => [...document.querySelectorAll('.nav-item')].every(button => button.getAttribute('aria-label') && button.querySelector('span').getBoundingClientRect().height > 0)), true, 'compact navigation keeps visible and accessible labels');
       await clickText('活动线索'); await waitFor(() => Boolean(document.querySelector('.clue-toolbar')));
+      await clickText('本页全选'); await waitFor(() => Boolean(document.querySelector('.project-batch')));
+      await shot('project-clues-compact.png', true);
+      assert.equal(await evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, 'compact project batch controls horizontal overflow');
+      assert.equal(await evaluate(() => document.querySelector('.clue-workspace').getBoundingClientRect().right <= document.querySelector('.clues-layout').getBoundingClientRect().right + 1), true, 'compact project workspace stays within its content column');
+      assert.deepEqual(await evaluate(() => [...document.querySelectorAll('.project-batch, .project-filter select, .clue-editor input, .clue-editor textarea')].filter(element => element.getBoundingClientRect().right > document.querySelector('.clue-workspace').getBoundingClientRect().right).map(element => element.className || element.tagName)), [], 'compact project fields stay inside the workspace');
       await clickText('一天回顾'); await waitFor(() => Boolean(document.querySelector('.review-editor')));
       await shot('daily-review-compact.png', true);
       assert.equal(await evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, 'compact review horizontal overflow');
@@ -429,4 +542,4 @@ app.on('browser-window-created', (_event, window) => {
     })().catch(error => { console.error(error); console.error('Renderer errors:', errors); clearTimeout(timeout); app.exit(1); });
   });
 });
-require('../dist-electron/main.cjs');
+require(process.env.LL_SMOKE_MAIN);

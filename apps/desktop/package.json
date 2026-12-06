@@ -1,11 +1,15 @@
 {
   "name": "@life-logger/desktop",
-  "version": "0.1.0",
+  "version": "0.2.0",
+  "description": "Life Logger 本地优先桌面日志",
+  "author": "Life Logger Contributors",
+  "license": "MIT",
   "private": true,
   "main": "dist-electron/main.cjs",
   "scripts": {
     "dev": "concurrently -k -n \"main,vite,electron\" \"node scripts/build-electron.cjs --watch\" \"vite\" \"wait-on tcp:5173 file:dist-electron/main.cjs && node scripts/launch-electron.cjs --dev\"",
     "build": "node scripts/build-electron.cjs && vite build",
+    "dist:win": "npm run build && electron-builder --win --publish never",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.electron.json",
     "test": "vitest run",
     "start": "node scripts/launch-electron.cjs",
@@ -19,6 +23,7 @@
     "@life-logger/shared": "0.1.0",
     "@life-logger/storage": "0.1.0",
     "@life-logger/sync": "0.1.0",
+    "better-sqlite3": "^12.9.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },
@@ -26,13 +31,16 @@
     "@types/node": "^24.0.0",
     "@types/react": "^19.1.2",
     "@types/react-dom": "^19.1.2",
+    "@types/semver": "7.7.1",
     "@vitejs/plugin-react": "^5.0.0",
     "concurrently": "^9.1.2",
-    "electron": "^36.0.0",
+    "electron": "36.9.5",
+    "electron-builder": "26.18.0",
+    "esbuild": "^0.25.12",
+    "semver": "7.7.4",
     "typescript": "^5.8.3",
     "vite": "^6.3.5",
     "vitest": "^3.1.4",
-    "wait-on": "^8.0.3",
-    "esbuild": "^0.25.12"
+    "wait-on": "^8.0.3"
   }
 }
